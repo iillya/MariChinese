@@ -55,7 +55,8 @@ end;
 
 procedure ApplyProductOptions;
 var
-  FileName, Scale, Enabled: String;
+  FileName, Scale, Enabled, Backup, OriginalHash: String;
+  HadSettings: Boolean;
 begin
   FileName := InstallRoot + '\settings.ini';
   if DpiLoadedDirectory = '' then begin
@@ -68,7 +69,27 @@ begin
   Scale := ExpandConstant('{param:DPISCALE|' + DpiPage.Values[0] + '}');
   if ((Enabled <> '0') and (Enabled <> '1')) or not ValidScale(Scale) then
     RaiseException('高 DPI 设置无效。缩放系数须为 1.0～3.0。');
+  Backup := InstallRoot + '\.inno\settings-dpi-before.ini';
+  HadSettings := FileExists(FileName);
+  if FileExists(Backup) then
+    RaiseException('存在上次显示设置的恢复备份，本次保留原设置。备份：' + Backup);
+  if HadSettings then begin
+    OriginalHash := GetSHA256OfFile(FileName);
+    if not FileCopy(FileName, Backup, True) or
+      (GetSHA256OfFile(Backup) <> OriginalHash) then
+      RaiseException('无法验证显示设置备份，本次保留原设置。');
+  end;
   if not SetIniString('Dpi', 'Enabled', Enabled, FileName) or
-    not SetIniString('Dpi', 'ScaleFactor', Scale, FileName) then
-    RaiseException('无法保存高 DPI 设置。请检查目录权限后重试。');
+    not SetIniString('Dpi', 'ScaleFactor', Scale, FileName) then begin
+    if HadSettings then begin
+      if not FileCopy(Backup, FileName, False) or
+        (GetSHA256OfFile(FileName) <> OriginalHash) then
+        RaiseException('显示设置保存及恢复失败。请保留恢复备份：' + Backup);
+    end else if FileExists(FileName) and not DeleteFile(FileName) then
+      RaiseException('显示设置未完整保存，无法移除本次创建的设置文件：' + FileName);
+    if HadSettings then DeleteFile(Backup);
+    RaiseException('无法保存高 DPI 设置，已恢复原设置。');
+  end;
+  if HadSettings and not DeleteFile(Backup) then
+    AddInstallWarning('显示设置已保存，但旧设置备份未能清理：' + Backup);
 end;
